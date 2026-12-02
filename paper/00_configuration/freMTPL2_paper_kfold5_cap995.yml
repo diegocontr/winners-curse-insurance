@@ -1,0 +1,196 @@
+# Five-fold rotations on the freMTPL2 paper catalog with claims capped at the 99.5% quantile.
+# Run all rotations with paper/01_train_models/train_kfold5.py freMTPL2_paper_kfold5_cap995.yml freMTPL2_kfold5_cap995
+# `models` say how to fit, `runs` say on which features and splits, and `compositions` combine saved fits by name.
+# Lists in an entry of `runs` or `compositions` are crossed. `recalibrate: true` adds {name}_recal.
+dataset:
+  name: freMTPL2_paper_kfold5_cap995
+  # Prepared by data_preparation/prepare_freMTPL2.ipynb
+  processed_dir: data/02_catalogs/freMTPL2_paper
+preprocessed_data:
+  directory: preprocessing_inputs_kfold5_cap995/{split}
+  files:
+    features: features.parquet   # all rows, keyed by row_id
+    preprocessor: preprocessor.joblib
+    manifest: manifest.json
+training_artifacts:
+  root_dir: artifacts
+  # Result tables use the same snake_case columns: dataset, model_name, coverage, training_set, run_id
+  # freMTPL2 has the single coverage `all`; pure premium runs use the combination names below
+  run_layout: '{dataset}/{model_name}/{coverage}/{training_set}/{run_id}'
+  files:
+    manifest: manifest.json
+    resolved_config: resolved_config.yml
+    log: run.log
+    model: model.joblib
+    predictions: predictions.parquet   # row_id, prediction (all rows)
+    metrics: metrics.parquet
+features:
+  feature_sets:
+    pricing_core:
+    - VehPower
+    - VehAge
+    - DrivAge
+    - BonusMalus
+    - Density
+    - VehBrand
+    - VehGas
+    - Area
+    - Region
+    pricing_numeric_only:
+    - VehPower
+    - VehAge
+    - DrivAge
+    - BonusMalus
+    - Density
+# Sums of coverages; pure premium models and compositions run once per combination
+combinations:
+  total: [all]
+splits:
+  # The folds are blocks of 36 values of the existing split_number (drawn once per contract), so the
+  # prepared catalog is reused unchanged. Every algorithm is fitted on the same three folds in each rotation.
+  assignment: {seed: 42, n_values: 180}
+  blocks: {F0: [0, 36], F1: [36, 72], F2: [72, 108], F3: [108, 144], F4: [144, 180]}
+  rotations:
+    fold_0: {train: [F2, F3, F4], calibration: F1, test: F0}
+    fold_1: {train: [F0, F3, F4], calibration: F2, test: F1}
+    fold_2: {train: [F0, F1, F4], calibration: F3, test: F2}
+    fold_3: {train: [F0, F1, F2], calibration: F4, test: F3}
+    fold_4: {train: [F1, F2, F3], calibration: F0, test: F4}
+preprocessing_profiles:
+  native_categorical:
+    builder: native_categorical
+    # Claims are clipped at the weighted 99.5% quantile of the training claims of each coverage.
+    # clip_test: true evaluates on the clipped target too; false evaluates on the raw target.
+    target_clip: {quantile: 0.995, clip_test: false}
+    # Fitted on non-holdout rows, applied to all rows.
+    estimator_handles_categoricals: true
+    categorical_columns:
+    - VehBrand
+    - VehGas
+    - Area
+    - Region
+  skrub_glum:
+    builder: skrub_table_vectorizer
+    target_clip: {quantile: 0.995, clip_test: false}
+    cardinality_threshold: 40
+    categorical_columns:
+    - VehBrand
+    - VehGas
+    - Region
+    - VehAge
+    - VehPower
+    - DrivAge
+    # GLM features of Noll, Salzmann & Wuthrich (2018), Section 3.1
+    transformations:
+      Area:
+        kind: map
+        values: {A: 1, B: 2, C: 3, D: 4, E: 5, F: 6}
+      BonusMalus:
+        kind: clip_upper
+        upper: 150
+      Density:
+        kind: log
+      VehPower:
+        kind: clip_upper
+        upper: 9
+      VehAge:
+        kind: digitize
+        replace:
+          10: 9
+        bins:
+        - 1
+        - 10
+      DrivAge:
+        kind: digitize
+        bins:
+        - 21
+        - 26
+        - 31
+        - 41
+        - 51
+        - 71
+algorithms:
+  glm:
+    estimator: glum
+    preprocessing: skrub_glum
+    parameters:
+      alpha_search: true
+      l1_ratio: 1
+      fit_intercept: true
+      max_iter: 200
+  cb:
+    estimator: catboost_regressor
+    preprocessing: native_categorical
+    parameters:
+      iterations: 1000
+      depth: 3
+      learning_rate: 0.1
+      l2_leaf_reg: 3
+      random_seed: 42
+      verbose: false
+      thread_count: 4
+      allow_writing_files: false
+      early_stopping:
+        validation_fraction: 0.2
+        patience: 50
+        random_state: 42
+        refit_full_training: true
+  ebm:
+    estimator: explainable_boosting_regressor
+    preprocessing: native_categorical
+    parameters:
+      max_bins: 128
+      max_interaction_bins: 32
+      interactions: 0
+      outer_bags: 8
+      inner_bags: 0
+      learning_rate: 0.01
+      random_state: 42
+      n_jobs: 4
+models:
+  # `parameters` are merged over those of the algorithm
+  glm_freq: {algorithm: glm, task: frequency, parameters: {family: poisson}}
+  cb_freq: {algorithm: cb, task: frequency, parameters: {loss_function: Poisson}}
+  ebm_freq: {algorithm: ebm, task: frequency, parameters: {objective: poisson_deviance}}
+  glm_sev: {algorithm: glm, task: severity, parameters: {family: gamma}}
+  cb_sev: {algorithm: cb, task: severity, parameters: {loss_function: "Tweedie:variance_power=1.9"}}
+  ebm_sev: {algorithm: ebm, task: severity, parameters: {objective: gamma_deviance}}
+  glm_tw: {algorithm: glm, task: pure_premium, parameters: {family: tweedie, power: 1.6, link: log}}
+  cb_tw: {algorithm: cb, task: pure_premium, parameters: {loss_function: "Tweedie:variance_power=1.6"}}
+  ebm_tw: {algorithm: ebm, task: pure_premium, parameters: {objective: "tweedie_deviance:variance_power=1.6"}}
+runs:
+  # split: all means every rotation of splits.rotations
+  - {model: [glm_freq, cb_freq, ebm_freq, glm_sev, cb_sev, ebm_sev], feature_set: pricing_core, split: all}
+  - {model: [glm_tw, cb_tw, ebm_tw], feature_set: pricing_core, split: all, recalibrate: true}
+compositions:
+  # Built after the fits, in every rotation where both parts exist
+  - algorithm: [glm, cb, ebm]
+    name: '{algorithm}_fs'
+    frequency: '{algorithm}_freq'
+    severity: '{algorithm}_sev'
+    recalibrate: true
+recalibration:
+  # Fitted on the `train_on` partition of the training set of the base model (its unscaled prediction is the input),
+  # applied to every row. method: isotonic (the only one for now). One run per combination.
+  # Predictions are floored at their `floor_quantile` quantile (default 0.02) over the fitted rows.
+  method: isotonic
+  train_on: calibration
+predictions:
+  # true rescales the predictions of each partition (train, unused, calibration, test) so that their weighted
+  # mean equals the weighted mean of the target (same weights and target as the metrics). A run saves the unscaled
+  # `prediction` and the factor of each partition (`scale_factors` in its manifest); the catalog applies the factors
+  # when it reads the scaled prediction. Not standard ML practice.
+  match_weighted_mean: true
+evaluation:
+  output_dir: reports
+  calibration_bins: 20
+  report_segments:
+  - VehPower
+  - VehAge
+  - DrivAge
+  - BonusMalus
+  - Density
+  - VehBrand
+  - VehGas
+  - Area
+  - Region

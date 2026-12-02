@@ -1,0 +1,64 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints/
+
+# Data and prepared files
+data/
+prepared/
+*.parquet
+
+# Model artifacts
+artifacts/
+paper/01_train_models/catboost_info/
+models/*/*/artifacts/
+models/*/*/run.log
+
+# Reports
+reports/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python version
+.python-version
+
+# Logs
+*.log
+# Local outputs
+results/
+tables/
+figures/
+
+# Notes
+TODO.md

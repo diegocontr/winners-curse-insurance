@@ -1,0 +1,42 @@
+[project]
+name = "riskcompare"
+version = "0.1.0"
+description = "Risk premium models comparison framework with k-fold cross-validation"
+readme = "README.md"
+authors = [
+    { name = "diegocontr", email = "diego.a.contr@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "catboost>=1.2.10",
+    "glum>=3.1.3",
+    "interpret>=0.7.8",
+    "ipykernel>=7.3.0",
+    "joblib>=1.5.3",
+    "jupyter>=1.1.1",
+    "matplotlib>=3.11.0",
+    "numpy>=2.4.6",
+    "pandas>=3.0.3",
+    "pyarrow>=24.0.0",
+    "pyyaml>=6.0.3",
+    "scikit-learn>=1.9.0",
+    "scipy>=1.18.0",
+    "skrub>=0.10.0",
+    "statsmodels>=0.14.6",
+]
+
+[tool.uv.build-backend]
+module-name = ["riskcompare", "pricearena"]
+
+[build-system]
+requires = ["uv_build>=0.9.25,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["*.ipynb"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.20",
+]

@@ -1,0 +1,174 @@
+# Espinosa et al. motor portfolio with claims capped at the 99.5% quantile, one pipeline for all coverages.
+# Run all rotations with paper/01_train_models/train_kfold5.py espinosa_paper_kfold5_cap995.yml espinosa_kfold5_cap995
+# `models` say how to fit, `runs` say on which features and splits, and `compositions` combine saved fits by name.
+# Lists in an entry of `runs` or `compositions` are crossed. `recalibrate: true` adds {name}_recal.
+# Frequency and severity models are fitted once per coverage and training set, on the rows where the
+# coverage is bought. Every model predicts all rows. The compositions sum frequency x severity over the
+# coverages of each combination, masked by the rows where each coverage is bought.
+# Coverages with fewer than 2,000 positive-cost claims in any training rotation.
+# Use training-book weighted mean frequency and capped severity for every algorithm.
+constant_coverages: [theft, fire, legal_protection, occupants]
+dataset:
+  name: espinosa_paper_kfold5_cap995
+  # Prepared by data_preparation/prepare_espinosa.ipynb
+  processed_dir: data/02_catalogs/espinosa_paper_kfold5
+preprocessed_data:
+  directory: preprocessing_inputs_cap995/{split}
+  files:
+    features: features.parquet   # all rows, keyed by row_id, shared by all coverages
+    preprocessor: preprocessor.joblib
+    manifest: manifest.json
+training_artifacts:
+  root_dir: artifacts
+  # Pure premium runs and compositions use the combination names (see `combinations`) as coverage
+  run_layout: '{dataset}/{model_name}/{coverage}/{training_set}/{run_id}'
+  files:
+    manifest: manifest.json
+    resolved_config: resolved_config.yml
+    log: run.log
+    model: model.joblib
+    predictions: predictions.parquet   # row_id, prediction (all rows)
+    metrics: metrics.parquet
+features:
+  feature_sets:
+    pricing_core:
+    - year
+    - policy_type
+    - business_type
+    - payment_frequency
+    - bonus_score
+    - driver_age
+    - vehicle_age
+    - age_driving_licence
+    - fuel_type
+    - vehicle_value
+    - seats
+    - power_to_weight_ratio
+    - vehicle_brand
+    - municipality_type
+    - circulation_area
+# Coverages to train (optional; default: all coverages of the manifest). The manifest lists only
+# coverages that don't overlap, so there is no aggregate liability coverage; it is a combination below.
+coverages:
+- liability_property
+- liability_injury
+- property
+- theft
+- fire
+- glass
+- legal_protection
+- occupants
+# Sums of coverages; pure premium models and compositions run once per combination.
+combinations:
+  total: [liability_property, liability_injury, property, theft, fire, glass, legal_protection, occupants]
+  liability: [liability_property, liability_injury]
+  material: [property, theft, fire, glass]
+splits:
+  # Balanced shuffled KFold on sorted unique contract_id values, random_state=42.
+  assignment: {seed: 42, n_values: 5}
+  blocks: {F0: [0, 1], F1: [1, 2], F2: [2, 3], F3: [3, 4], F4: [4, 5]}
+  rotations:
+    fold_0: {train: [F2, F3, F4], calibration: F1, test: F0}
+    fold_1: {train: [F0, F3, F4], calibration: F2, test: F1}
+    fold_2: {train: [F0, F1, F4], calibration: F3, test: F2}
+    fold_3: {train: [F0, F1, F2], calibration: F4, test: F3}
+    fold_4: {train: [F1, F2, F3], calibration: F0, test: F4}
+preprocessing_profiles:
+  native_categorical:
+    builder: native_categorical
+    # Claims are clipped at the weighted 99.5% quantile of the training claims of each coverage.
+    # clip_test: true evaluates on the clipped target too; false evaluates on the raw target.
+    target_clip: {quantile: 0.995, clip_test: false}
+    # Fitted on non-holdout rows, applied to all rows.
+    estimator_handles_categoricals: true
+    categorical_columns: &categorical_columns
+    - policy_type
+    - business_type
+    - payment_frequency
+    - bonus_score
+    - fuel_type
+    - vehicle_brand
+    - municipality_type
+    - circulation_area
+  skrub_glum:
+    builder: skrub_table_vectorizer
+    target_clip: {quantile: 0.995, clip_test: false}
+    cardinality_threshold: 100
+    categorical_columns: *categorical_columns
+algorithms:
+  glm:
+    estimator: glum
+    preprocessing: skrub_glum
+    parameters:
+      alpha_search: true
+      l1_ratio: 1
+      fit_intercept: true
+      max_iter: 200
+  cb:
+    estimator: catboost_regressor
+    preprocessing: native_categorical
+    parameters:
+      iterations: 1000
+      depth: 3
+      learning_rate: 0.1
+      l2_leaf_reg: 3
+      random_seed: 42
+      verbose: false
+      thread_count: 4
+      allow_writing_files: false
+      early_stopping:
+        validation_fraction: 0.2   # grouped by contract_id
+        patience: 50
+        random_state: 42
+        refit_full_training: true
+  ebm:
+    estimator: explainable_boosting_regressor
+    preprocessing: native_categorical
+    parameters:
+      max_bins: 128
+      max_interaction_bins: 32
+      interactions: 0
+      outer_bags: 8
+      inner_bags: 0
+      learning_rate: 0.01
+      random_state: 42
+      n_jobs: 4
+models:
+  # `parameters` are merged over those of the algorithm
+  glm_freq: {algorithm: glm, task: frequency, parameters: {family: poisson}}
+  cb_freq: {algorithm: cb, task: frequency, parameters: {loss_function: Poisson}}
+  ebm_freq: {algorithm: ebm, task: frequency, parameters: {objective: poisson_deviance}}
+  glm_sev: {algorithm: glm, task: severity, parameters: {family: gamma}}
+  cb_sev: {algorithm: cb, task: severity, parameters: {loss_function: "Tweedie:variance_power=1.9"}}
+  ebm_sev: {algorithm: ebm, task: severity, parameters: {objective: gamma_deviance}}
+runs:
+  # split: all means every rotation of splits.rotations
+  - {model: [glm_freq, cb_freq, ebm_freq, glm_sev, cb_sev, ebm_sev], feature_set: pricing_core, split: all}
+compositions:
+  # Built after the fits, in every rotation where both parts exist. One run per combination: total, liability, material
+  - algorithm: [glm, cb, ebm]
+    name: '{algorithm}_sum'
+    frequency: '{algorithm}_freq'
+    severity: '{algorithm}_sev'
+    recalibrate: true
+recalibration:
+  # The recalibration is fitted on the calibration partition (out-of-sample for the base model).
+  # The unscaled prediction of the base model is the input. method: isotonic (the only one for now).
+  # Predictions are floored at their `floor_quantile` quantile (default 0.02) over the fitted rows.
+  # floor_positive: single coverages are floored again at that quantile of their positive floored predictions.
+  method: isotonic
+  train_on: calibration
+  floor_positive: true
+predictions:
+  # true rescales the predictions of each partition (train, unused, calibration, test) so that their weighted
+  # mean equals the weighted mean of the target (same weights and target as the metrics). A run saves the unscaled
+  # `prediction` and the factor of each partition (`scale_factors` in its manifest); the catalog applies the factors
+  # when it reads the scaled prediction. Not standard ML practice.
+  match_weighted_mean: true
+evaluation:
+  output_dir: reports
+  calibration_bins: 20
+  report_segments:
+  - policy_type
+  - fuel_type
+  - circulation_area
