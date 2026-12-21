@@ -1,6 +1,7 @@
 # winners-curse-insurance
 
-Code for the paper [Contreras, forthcoming](#references).
+Code for the preprint [Contreras (2026)](#references), *A Simple Model of the Winner's Curse in Competitive Insurance
+Pricing* ([SSRN](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7799578)).
 
 The code is designed for experiments that train many models side by side, rather than for carefully tuning a single
 model. I would be glad if you want to reuse it.
@@ -134,7 +135,9 @@ paper/                       reproduction of the tables and figures of the paper
 
 ## References
 
-- Contreras, D. (forthcoming). Citation to come.
+- Contreras, D. A. (2026). A Simple Model of the Winner's Curse in Competitive Insurance Pricing. SSRN preprint
+  (8 December 2026). Available at <https://ssrn.com/abstract=7799578> or
+  [doi:10.2139/ssrn.7799578](https://dx.doi.org/10.2139/ssrn.7799578).
 - Dutang, C. and Charpentier, A. (2026). *CASdatasets: Insurance datasets*. R package version 1.2-1.
   [doi:10.57745/P0KHAG](https://doi.org/10.57745/P0KHAG). Source of freMTPL2.
 - Espinosa, P., Lledó, J. and Atance, D. (2026). A detailed dataset of motor insurance policies with
